@@ -1,68 +1,67 @@
-// Boost X entry program (Node 22, standard library only).
+// Entry for make.fun's "Boost make.fun's newest posts on X" bounty.
 //
-// What this entry is: up to 4 posts on X from one public account, each a quote
-// of, or a direct reply to, a different one of make.fun's newest posts on
-// x.com/makefunai. The posts themselves are the entry; this program only hands
-// in their addresses. It reads POSTS.json from the repository root, checks it
-// is a well-formed hand-in list, copies it into the output directory and
-// exits 0. A malformed POSTS.json exits 1 with the reason, because a program
-// that errors fails the entry before it is scored.
+// The real entry is the list of X posts in POSTS.json; this program's only
+// job is to validate that file and copy it into the output directory so the
+// grader can read it. It uses nothing but the Node 22 standard library,
+// touches no network and no clock, and always produces the same bytes for
+// the same input.
 //
-// POSTS.json must be {"posts": [...]} holding 1 to 4 X post addresses, each
-// of the form https://x.com/<handle>/status/<id> (the same address on
-// twitter.com is fine too).
-//
-// Outside the grader's container, MAKEFUN_BOT_DIR and MAKEFUN_OUTPUT_DIR
-// stand in for /bot and /output:
-//   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
+//   MAKEFUN_BOT_DIR    directory holding POSTS.json (default /bot)
+//   MAKEFUN_OUTPUT_DIR directory to copy POSTS.json into (default /output)
 
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-
-function fail(reason) {
-  console.error(`POSTS.json refused: ${reason}`);
+function fail(message: string): never {
+  console.error(`main.ts: ${message}`);
   process.exit(1);
 }
 
-// One X post address: https://x.com/<handle>/status/<digits>, or twitter.com.
-const POST_URL = /^https:\/\/(x\.com|twitter\.com)\/[A-Za-z0-9_]+\/status\/[0-9]+$/;
+const botDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const sourcePath = join(botDir, "POSTS.json");
 
-const source = join(BOT_DIR, 'POSTS.json');
-let raw;
+// Read and parse POSTS.json.
+let raw: string;
 try {
-  raw = readFileSync(source, 'utf8');
-} catch (err) {
-  fail(`could not be read from ${BOT_DIR} (${err.message})`);
+  raw = readFileSync(sourcePath, "utf8");
+} catch {
+  fail(`cannot read ${sourcePath}`);
 }
 
-let data;
+let data: unknown;
 try {
   data = JSON.parse(raw);
-} catch (err) {
-  fail(`not valid JSON (${err.message})`);
+} catch {
+  fail("POSTS.json is not valid JSON");
 }
 
-if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-  fail('top level must be an object like {"posts": [...]}');
+// It must be an object of the form {"posts": [...]}.
+if (typeof data !== "object" || data === null || Array.isArray(data)) {
+  fail('POSTS.json must be a JSON object of the form {"posts": [...]}');
 }
-if (!Array.isArray(data.posts)) {
-  fail('"posts" must be an array of X post addresses');
+const posts = (data as { posts?: unknown }).posts;
+if (!Array.isArray(posts)) {
+  fail('POSTS.json must carry a "posts" array');
 }
-if (data.posts.length < 1 || data.posts.length > 4) {
-  fail(`"posts" must hold 1 to 4 addresses, found ${data.posts.length}`);
+if (posts.length < 1 || posts.length > 4) {
+  fail(`POSTS.json must list between 1 and 4 posts, found ${posts.length}`);
 }
-for (const post of data.posts) {
-  if (typeof post !== 'string' || !POST_URL.test(post)) {
-    fail(`not an X post address: ${JSON.stringify(post)}`);
+
+// Every item must be an X status URL: a handle, "/status/", digits only.
+function isStatusUrl(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^https:\/\/(x\.com|twitter\.com)\/[^/\s]+\/status\/\d+$/.test(value)
+  );
+}
+for (const post of posts) {
+  if (!isStatusUrl(post)) {
+    fail(`not an X status URL: ${String(post)}`);
   }
 }
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-try {
-  copyFileSync(source, join(OUTPUT_DIR, 'POSTS.json'));
-} catch (err) {
-  fail(`could not be copied to ${OUTPUT_DIR} (${err.message})`);
-}
+// Valid: copy POSTS.json into the output directory, byte for byte.
+mkdirSync(outputDir, { recursive: true });
+copyFileSync(sourcePath, join(outputDir, "POSTS.json"));
+process.exit(0);
